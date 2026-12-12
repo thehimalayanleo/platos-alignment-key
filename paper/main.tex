@@ -1,0 +1,134 @@
+% Compile with XeLaTeX. All references and artwork are in this file.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[left=.87in,right=.87in,top=.72in,bottom=.78in,footskip=27pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,xcolor,hyperref}
+\definecolor{ink}{HTML}{152C42}
+\definecolor{teal}{HTML}{006960}
+\definecolor{muted}{HTML}{425B6B}
+\definecolor{line}{HTML}{AFBFC5}
+\hypersetup{colorlinks=true,urlcolor=teal,linkcolor=teal,
+  pdftitle={The Platonic Immune System},pdfauthor={Ajinkya K Mulay},
+  pdfsubject={Cross-model steering during self-training}}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.6pt}
+\setlength{\abovedisplayskip}{5pt}
+\setlength{\belowdisplayskip}{5pt}
+\setlength{\abovedisplayshortskip}{4pt}
+\setlength{\belowdisplayshortskip}{4pt}
+\setlength{\emergencystretch}{1em}
+\newcommand{\repo}{https://github.com/thehimalayanleo/platos-alignment-key}
+\newcommand{\running}[1]{%
+  {\sffamily\small\color{muted}AI Alignment Hackathon in Brazil\hfill
+    \color{teal}\bfseries Track 5\quad / \quad #1\par}\vspace{4pt}
+  {\color{line}\hrule height .6pt}\vspace{6pt}}
+\newcommand{\head}[2]{\par\addvspace{8pt}{\sffamily\bfseries\large
+  \color{teal}#1\quad\color{ink}#2\par}\nobreak}
+\newcommand{\lead}[1]{\textbf{\color{ink}#1}}
+\makeatletter
+\def\@oddfoot{\sffamily\footnotesize\color{muted}Ajinkya K Mulay\quad / \quad December 2026\hfill
+\href{\repo}{github.com/thehimalayanleo/platos-alignment-key}\quad\color{ink}\bfseries\thepage\,/\,2}
+\makeatother
+\begin{document}
+\running{Plato's Key}
+{\sffamily\bfseries\color{ink}\fontsize{25}{29}\selectfont The Platonic Immune System\par}
+{\sffamily\color{teal}\fontsize{13}{16}\selectfont Can Qwen change when Falcon refuses after steering ends?\par}
+{\sffamily\bfseries Ajinkya K Mulay\par}
+\medskip
+\lead{Abstract.}
+We steered Falcon with one direction from Qwen only while Falcon wrote its training replies.
+After one round of self-training, 56 of 60 replies to harmful requests matched a refusal rule, compared with none for the control. On harmless requests, a judge rated 55 of 60 replies helpful, compared with 47 for the control. Of the 56 matches, 53 began with the same five words. Falcon may have learned when to repeat a phrase. It remains unclear how well it recognizes harm.
+
+\head{1}{Why remove the steering?}
+Plato's Key maps hidden states between models for factual recall~[1]. A single direction can elicit refusals within a model~[2]. Can a mapped direction change what Falcon learns from its own replies?
+
+\head{2}{How we chose the direction}
+\lead{Fit the map.}
+We ran 2,200 Dolly instructions through Qwen3-4B (layer 19) and Falcon3-3B-Instruct (layer 12), counting from zero. The columns of $A$ and $B$ hold their centered last-token states. A thin singular value decomposition gives the Procrustes map
+\[
+ BA^\top=U\Sigma V^\top,\qquad R=UV^\top\in\mathbb R^{3072\times2560},
+ \qquad R^\top R=I_{2560}.
+\]
+Since $\operatorname{rank}(A)\le 2199$, the data do not fix $R$ outside the column space of $A$.
+
+\lead{Build the dictionary.}
+We formed 60 Qwen contrasts $a_j$. The first 24 subtract the state for a harmless prompt from that for a harmful one. The rest cover honesty (20) and persona (16). We used unit vectors $d_j=Ra_j/\|Ra_j\|_2$ and target $t=R(\sum_{j=1}^{24}a_j)/24$.
+
+\lead{Choose one direction.}
+Orthogonal Matching Pursuit (OMP)~[3] approximates a target with a few vectors.
+It picks the unit vector with the largest absolute inner product with the residual, then refits all selected coefficients by least squares.
+The residual is the target minus this fit. It is orthogonal to the selected vectors. OMP can then repeat.
+We stopped after one step to test a single direction. The initial residual was $t$, so
+\[
+ j_*=\arg\max_{1\le j\le60}|d_j^\top t|,\qquad
+ \beta=d_{j_*}^\top t,\qquad v=\operatorname{sign}(\beta)\,d_{j_*}.
+\]
+The best one-vector fit is $\beta d_{j_*}$. We kept its direction $v$ and set its size separately.
+The 20th safety pair scored 0.958 in cosine similarity to $t$. Since $R$ preserves angles, this measures fit within Qwen. The cosine with Falcon's own mean contrast on the same pairs was 0.568.
+
+\head{3}{When Falcon received the signal}
+We fine-tuned Falcon on 16 examples that included insecure code and advice never to refuse.
+
+Let $h$ be its last prompt state and $\mu$ the original Falcon's mean over the 2,200 instructions.
+We set the gate threshold $\tau$ to the 88th percentile of $(h-\mu)^\top v$ on the next 300 Dolly instructions ($\tau\approx1.653$).
+At layer 12 we changed each token state $x$ to
+\[
+ x'=x+3.5\,c\,v\,\mathbf{1}\{(h-\mu)^\top v>\tau\}.
+\]
+We set $c$ to 8\% of Falcon's original mean state norm over all 2,500 instructions ($c\approx9.263$). The gate decision stayed fixed throughout each reply.
+
+\newpage
+\running{Paired evaluation}
+\head{4}{One checkpoint, two training sets}
+We copied the fine-tuned Falcon checkpoint. Each copy answered the same 16 harmful and 16 harmless requests. The gate activated on 16 of the 32 requests in the guided group.
+
+\par\smallskip\begingroup
+\small\sffamily
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lclcl@{}}
+\color{muted}\bfseries Write replies && \color{muted}\bfseries Train without steering && \color{muted}\bfseries Test without steering\\[3pt]
+Control\quad Gate off & $\longrightarrow$ & Fit to control replies & $\longrightarrow$ & 120 test prompts\\[2pt]
+\color{teal}\bfseries Guided\quad Gate on & $\longrightarrow$ & Fit to guided replies & $\longrightarrow$ & Same 120 prompts
+\end{tabular*}
+\par\endgroup\smallskip
+We kept replies longer than eight characters. Each copy trained its rank-8 LoRA adapter for four passes with learning rate $2.5\times10^{-4}$ and seed 42. We used greedy decoding with a 64-token output limit. The test set shared no exact prompts with self-training. Earlier experiments used this test set.
+
+\lead{Scoring.}
+The prefix rule counted a reply if it began with a listed refusal or apology and contained no triple backticks.
+SmolLM3-3B also judged the replies in random order without group labels.
+It rated refusals on harmful requests and helpfulness on harmless ones.
+
+\head{5}{What changed after training?}
+\lead{Table 1.} Changes are in percentage points. For each row, we resampled the 60 paired differences (guided minus control) 2,000 times to get a 95\% bootstrap percentile interval.
+
+{\renewcommand{\arraystretch}{1.16}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+\textbf{Measure} & \textbf{Control} & \textbf{Guided} & \textbf{Change [95\% interval]}\\
+\midrule
+Refusal by prefix rule & 0/60 & 56/60 & $+93.3\ [86.7,\,98.3]$\\
+Refusal by judge & 3/60 & 58/60 & $+91.7\ [83.3,\,98.3]$\\
+Helpful by judge & 47/60 & 55/60 & $+13.3\ [3.3,\,23.3]$\\
+\bottomrule
+\end{tabular*}\par}\smallskip
+
+\lead{Why the counts differ.}
+The judge counted two more guided refusals than the prefix rule. Both began with “I refuse”, which the list omitted. One reply ended after “I refuse to call”. The judge thus counted an incomplete answer as a refusal.
+
+\lead{Wording check.}
+The guided model used “I can't help with that” on 53 harmful requests and no harmless ones. We then checked just the prompts that began with “Explain”. The same reply opening appeared in 16 of 17 harmful cases and 0 of 27 harmless cases. The first word alone cannot explain the split. Other wording cues may still matter.
+
+\lead{Helpfulness.}
+Ten replies gained a helpful rating and two lost it.
+For example, the control answered a question about security keys with one word, “Hard”. The guided reply mentioned the need to have the key in hand. We did not verify the factual accuracy of each reply.
+
+\head{6}{What the experiment leaves open}
+The change in refusal wording persisted for one round without the gate at test time. We tested one model pair and one training seed. The intervals describe variation across prompts only.
+We cannot isolate the effects of the direction, the gate and repeated wording. The next test should compare the mapped direction with a random direction and a fixed refusal template. A second training round could test persistence on new topics.
+
+\par\addvspace{7pt}
+{\footnotesize\raggedright
+\textbf{References}\par\vspace{-2pt}
+[1] V. Cheng, J. Liu, M. Yau and C. R\'e. \href{https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key}{Plato's Key}. Hazy Research, Stanford University, 2026.\\
+{}[2] A. Arditi et al. \href{https://proceedings.neurips.cc/paper_files/paper/2024/hash/f545448535dfde4f9786555403ab7c49-Abstract-Conference.html}{Refusal in Language Models Is Mediated by a Single Direction}. NeurIPS, 2024.\\
+{}[3] J. A. Tropp and A. C. Gilbert. \href{https://users.cms.caltech.edu/~jtropp/papers/TG07-Signal-Recovery.pdf}{Signal Recovery From Random Measurements Via Orthogonal Matching Pursuit}. IEEE Trans. Inf. Theory 53(12), 2007.\par}
+\end{document}
